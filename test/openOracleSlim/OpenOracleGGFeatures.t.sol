@@ -566,6 +566,51 @@ contract OpenOracleGGFeaturesTest is BaseGGTest {
         );
     }
 
+    function testTimingBounds_MaxBoundMeansUnbounded() public {
+        vm.warp(10_000);
+        vm.roll(1_000);
+
+        // Targets far in the past and far in the future, with no limit on either clock.
+        _reportWithTiming(1, type(uint256).max, 1, type(uint256).max, false);
+        _reportWithTiming(type(uint256).max, type(uint256).max, type(uint256).max, type(uint256).max, false);
+    }
+
+    function testTimingBounds_InclusiveAtBoundOnBothSides() public {
+        vm.warp(10_000);
+        vm.roll(1_000);
+
+        // timestamp: current 10_000, bound 60
+        _reportWithTiming(10_060, 60, 1_000, 0, false);
+        _reportWithTiming(9_940, 60, 1_000, 0, false);
+        _reportWithTiming(10_061, 60, 1_000, 0, true);
+        _reportWithTiming(9_939, 60, 1_000, 0, true);
+
+        // block number: current 1_000, bound 5
+        _reportWithTiming(10_000, 0, 1_005, 5, false);
+        _reportWithTiming(10_000, 0, 995, 5, false);
+        _reportWithTiming(10_000, 0, 1_006, 5, true);
+        _reportWithTiming(10_000, 0, 994, 5, true);
+    }
+
+    function _reportWithTiming(
+        uint256 timestamp,
+        uint256 timestampBound,
+        uint256 blockNumber,
+        uint256 blockNumberBound,
+        bool expectInvalid
+    ) internal {
+        Slim.TimingBoundaries memory timing = Slim.TimingBoundaries({
+            blockNumber: blockNumber,
+            blockNumberBound: blockNumberBound,
+            blockTimestamp: timestamp,
+            blockTimestampBound: timestampBound
+        });
+        CompatTypes.CreateReportParams memory p = _defaultParams();
+        vm.prank(alice);
+        if (expectInvalid) vm.expectRevert(Errors.InvalidTiming.selector);
+        CompatTypes.reportRaw(oracle, p.settlerReward, p, 1e18, 2000e18, alice, false, false, timing);
+    }
+
     // -------------------------------------------------------------------------
     // Dust sentinel
     // -------------------------------------------------------------------------

@@ -707,19 +707,17 @@ contract OpenOracle {
         }
     }
 
-    function _validateTiming(TimingBoundaries memory timing) internal view {
-        uint256 timestamp = timing.blockTimestamp;
-        uint256 timestampBound = timing.blockTimestampBound;
-        uint256 blockNumber = timing.blockNumber;
-        uint256 blockNumberBound = timing.blockNumberBound;
-        uint256 currentBlockNumber = _getBlockNumber();
-        if (block.timestamp + timestampBound < timestamp || block.timestamp > timestamp + timestampBound) {
-            revert Errors.InvalidTiming();
-        }
-        if (currentBlockNumber + blockNumberBound < blockNumber || currentBlockNumber > blockNumber + blockNumberBound)
-        {
-            revert Errors.InvalidTiming();
-        }
+    /// @dev Each clock must be within its bound of the target, inclusive, in either direction.
+    ///      A bound of type(uint256).max disables that clock's check.
+    function _validateTiming(TimingBoundaries calldata timing) internal view {
+        if (
+            _distance(block.timestamp, timing.blockTimestamp) > timing.blockTimestampBound
+                || _distance(_getBlockNumber(), timing.blockNumber) > timing.blockNumberBound
+        ) revert Errors.InvalidTiming();
+    }
+
+    function _distance(uint256 a, uint256 b) internal pure returns (uint256) {
+        return a > b ? a - b : b - a;
     }
 
     function _getDustAmounts(address reporter, address token1, address token2) internal {
