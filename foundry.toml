@@ -17,4 +17,15 @@ extra_output = ["storageLayout"]
 # project under `uniswap-venues/`.
 fs_permissions = [{ access = "read", path = "./uniswap-venues" }]
 
+# Fast local loop: `FOUNDRY_PROFILE=quick forge test`. Never compiles or runs the
+# invariant suites; use the default profile (as CI does) for the full run.
+[profile.quick]
+skip = ["test/disabled/**/*", "test/**/*Invariants.t.sol"]
+# Tests deploy src contracts by artifact instead of embedding their bytecode, so
+# editing a src function body does not recompile every test that imports it.
+dynamic_test_linking = true
+# Separate artifacts, so switching profiles does not invalidate either cache.
+out = "cache/quick/out"
+cache_path = "cache/quick"
+
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
