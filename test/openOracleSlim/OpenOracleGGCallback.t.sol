@@ -30,6 +30,15 @@ contract GasGuzzlerCallback {
     }
 }
 
+contract LargeReturnDataCallback {
+    // Returns 600 KB of zeros, costing ~750k gas in memory expansion.
+    function openOracleCallback(uint256, uint256, uint256, uint256, address, address) external pure {
+        assembly ("memory-safe") {
+            return(0, 600000)
+        }
+    }
+}
+
 // Reads its own oracle tokenHolder balances during the callback to verify they are
 // already credited (settle() credits internal balances before invoking the callback).
 interface IERC20Like {
@@ -237,6 +246,26 @@ contract OpenOracleGGCallbackTest is BaseGGTest {
         assertEq(oracle.tokenHolder(charlie, address(0)), charlieEthBefore, "settler reward not credited");
         assertEq(_heldTokens(alice, address(token1)), aliceT1Before, "token1 not credited");
         assertEq(_heldTokens(alice, address(token2)), aliceT2Before, "token2 not credited");
+    }
+
+    // -------------------------------------------------------------------------
+    // Large return data: the settler pays for callbackGasLimit, not for a copy of the reply
+    // -------------------------------------------------------------------------
+    function testCallback_LargeReturnData_CostBoundedByGasLimit() public {
+        address cb = address(new LargeReturnDataCallback());
+        CompatTypes.CreateReportParams memory p = _paramsWithCallback(cb, 1_000_000);
+
+        vm.prank(alice);
+        ReportContext memory ctx = _report(p, 1e18, 2000e18, alice, false, false);
+        vm.warp(block.timestamp + 301);
+
+        vm.prank(charlie);
+        uint256 g0 = gasleft();
+        oracle.settle(ctx.reportId, ctx.game, ctx.helper);
+        uint256 used = g0 - gasleft();
+
+        assertEq(oracle.tokenHolder(charlie, address(0)), 1 + p.settlerReward, "settler reward credited");
+        assertLt(used, 1_000_000 + 100_000, "return data not charged to settler");
     }
 
     // -------------------------------------------------------------------------

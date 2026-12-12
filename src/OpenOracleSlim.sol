@@ -525,9 +525,22 @@ contract OpenOracle {
                 CALLBACK_SELECTOR, reportId, currentAmount1, currentAmount2, currentTime, token1, token2
             );
 
+            // previously (bool success,) = callbackContract.call{gas: callbackGasLimit}(callbackData);
+            // we want to not copy the returndata to memory
+            //                     call(gas forwarded,
+            //                          callee contract address,
+            //                          wei sent with call (0),
+            //                          memory address where calldata starts (skipping length word),
+            //                          how many bytes to send read from length word,
+            //                          memory address to copy return data to (0),
+            //                          how many bytes of returndata to copy (0) )
+            //
+            // pop then discards the return value (same as ignoring success status before)
+
             // Execute callback with gas limit. Revert if not enough gas supplied to attempt callback fully.
-            (bool success,) = callbackContract.call{gas: callbackGasLimit}(callbackData);
-            success; // silence unused-variable warning; callback success is intentionally ignored
+            assembly ("memory-safe") {
+                pop(call(callbackGasLimit, callbackContract, 0, add(callbackData, 0x20), mload(callbackData), 0, 0))
+            }
             if (gasleft() < callbackGasLimit / 63) {
                 revert Errors.InvalidGasLimit();
             }
@@ -670,7 +683,10 @@ contract OpenOracle {
         tokenHolder[msg.sender][token] = bal - amount;
 
         if (token == ETH_SENTINEL) {
-            (bool ok,) = to.call{value: amount, gas: gasLimit}("");
+            bool ok;
+            assembly ("memory-safe") {
+                ok := call(gasLimit, to, amount, 0, 0, 0, 0)
+            }
             if (!ok) _credit(to, token, amount);
         } else {
             if (!IERC20(token).trySafeTransfer(to, amount)) _credit(to, token, amount);

@@ -176,6 +176,23 @@ contract OpenOracleGGNewPrimitivesTest is BaseGGTest {
         assertEq(_heldTokens(bob, ETH_SENTINEL), 1, "bob sentinel remains");
     }
 
+    /// @dev A receiver can spend its 50k stipend building a huge revert payload. Copying that
+    ///      payload back would cost the caller about as much again, on top of the stipend.
+    function testPushOrCredit_ETH_LargeReturnData_CostBoundedByGasLimit() public {
+        address receiver = address(new LargeRevertDataReceiver());
+
+        vm.prank(bob);
+        oracle.deposit{value: 1 ether}(ETH_SENTINEL, 1 ether, bob);
+
+        vm.prank(bob);
+        uint256 g0 = gasleft();
+        oracle.pushOrCredit(ETH_SENTINEL, receiver, 1 ether);
+        uint256 used = g0 - gasleft();
+
+        assertEq(_heldTokens(receiver, ETH_SENTINEL), 1 ether + 1, "receiver credited");
+        assertLt(used, 50_000 + 40_000, "return data not charged to caller");
+    }
+
     function testPushOrCredit_ERC20_PushFails_CreditsInternal() public {
         // Deploy a token whose transfer() reverts. Use it for an oracle.deposit so msg.sender (this)
         // has internal balance; then pushOrCredit to a recipient — the transfer should fail and
@@ -436,5 +453,14 @@ contract GasHungryReceiver {
 
     receive() external payable {
         hits = 1;
+    }
+}
+
+/// @notice Rejects ETH with a 120 KB revert payload, which fits inside a 50k gas stipend.
+contract LargeRevertDataReceiver {
+    receive() external payable {
+        assembly ("memory-safe") {
+            revert(0, 120000)
+        }
     }
 }
