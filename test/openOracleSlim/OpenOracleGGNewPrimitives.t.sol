@@ -259,6 +259,54 @@ contract OpenOracleGGNewPrimitivesTest is BaseGGTest {
         oracle.pushOrCredit(address(token1), address(0), 1e18);
     }
 
+    function testPushOrCredit_ERC20_ReturnsFalse_CreditsInternal() public {
+        RawReturnErc20 tok = _rawReturnToken(abi.encode(false), false);
+
+        oracle.pushOrCredit(address(tok), alice, 1e18);
+
+        assertEq(tok.balanceOf(alice), 0, "alice external unchanged (transfer returned false)");
+        assertEq(oracle.tokenHolder(alice, address(tok)), 1e18 + 1, "alice internal credit + sentinel");
+        assertEq(_heldTokens(address(this), address(tok)), 5e18 - 1e18 + 1, "caller debited (sentinel intact)");
+    }
+
+    function testPushOrCredit_ERC20_ReturnsTrueWithExtraData_Pushes() public {
+        RawReturnErc20 tok = _rawReturnToken(abi.encode(true, uint256(0xdead)), true);
+
+        oracle.pushOrCredit(address(tok), alice, 1e18);
+
+        assertEq(tok.balanceOf(alice), 1e18, "alice got tokens externally");
+        assertEq(oracle.tokenHolder(alice, address(tok)), 0, "no fallback credit");
+    }
+
+    /// @dev Return data that is neither empty nor a 32-byte word equal to 1 is treated as a
+    ///      failed transfer and credited (OpenZeppelin `trySafeTransfer` semantics).
+    function testPushOrCredit_ERC20_ReturnsNonBoolWord_CreditsInternal() public {
+        RawReturnErc20 tok = _rawReturnToken(abi.encode(uint256(2)), false);
+
+        oracle.pushOrCredit(address(tok), alice, 1e18);
+
+        assertEq(oracle.tokenHolder(alice, address(tok)), 1e18 + 1, "alice internal credit + sentinel");
+        assertEq(_heldTokens(address(this), address(tok)), 5e18 - 1e18 + 1, "caller debited (sentinel intact)");
+    }
+
+    function testPushOrCredit_ERC20_ReturnsShortData_CreditsInternal() public {
+        RawReturnErc20 tok = _rawReturnToken(hex"01", false);
+
+        oracle.pushOrCredit(address(tok), alice, 1e18);
+
+        assertEq(oracle.tokenHolder(alice, address(tok)), 1e18 + 1, "alice internal credit + sentinel");
+        assertEq(_heldTokens(address(this), address(tok)), 5e18 - 1e18 + 1, "caller debited (sentinel intact)");
+    }
+
+    /// @dev Deploys a RawReturnErc20, deposits 5e18 of it for address(this), then configures
+    ///      what its transfer() returns.
+    function _rawReturnToken(bytes memory ret, bool movesFunds) internal returns (RawReturnErc20 tok) {
+        tok = new RawReturnErc20();
+        tok.mint(address(this), 5e18);
+        oracle.deposit(address(tok), 5e18, address(this));
+        tok.setTransferBehavior(ret, movesFunds);
+    }
+
     // ── report() pre-dusts protocolFeeRecipient ───────────────────────
 
     function testReport_PreDustsProtocolFeeRecipientSlot() public {
@@ -346,6 +394,40 @@ contract RejectingErc20 {
     // Always reverts — used to trigger pushOrCredit's fallback path.
     function transfer(address, uint256) external pure returns (bool) {
         revert("transfer rejected");
+    }
+}
+
+/// @notice ERC20 whose transfer() returns configurable raw bytes and optionally moves funds.
+///         Exercises how pushOrCredit interprets non-standard transfer return data.
+contract RawReturnErc20 {
+    mapping(address => uint256) public balanceOf;
+    bytes internal _transferReturn;
+    bool internal _transferMovesFunds;
+
+    function mint(address to, uint256 amt) external {
+        balanceOf[to] += amt;
+    }
+
+    function setTransferBehavior(bytes calldata ret, bool movesFunds) external {
+        _transferReturn = ret;
+        _transferMovesFunds = movesFunds;
+    }
+
+    function transferFrom(address from, address to, uint256 amt) external returns (bool) {
+        balanceOf[from] -= amt;
+        balanceOf[to] += amt;
+        return true;
+    }
+
+    function transfer(address to, uint256 amt) external returns (bool) {
+        if (_transferMovesFunds) {
+            balanceOf[msg.sender] -= amt;
+            balanceOf[to] += amt;
+        }
+        bytes memory ret = _transferReturn;
+        assembly ("memory-safe") {
+            return(add(ret, 0x20), mload(ret))
+        }
     }
 }
 

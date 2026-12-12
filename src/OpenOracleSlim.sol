@@ -668,9 +668,11 @@ contract OpenOracle {
 
     /**
      * @notice Debits caller's internal balance and pushes `amount` of `token` externally to `to`.
-     *         Fallback to `to`'s internal balance is provided for unsuccessful low-level calls and
-     *         canonical `false` returns under the supported-token policy.
-     * @dev Caller's slot preserves the 1-unit sentinel.
+     *         Falls back to crediting `to`'s internal balance when the transfer reverts, returns
+     *         data whose first word is not `true`, or `token` has no code
+     *         (OpenZeppelin `SafeERC20.trySafeTransfer` semantics).
+     * @dev Caller's slot preserves the 1-unit sentinel. A token outside the supported-token policy
+     *      that moves funds and then reports failure is both pushed and credited.
      */
     function _pushOrCredit(address token, address to, uint128 amount, uint32 gasLimit) internal {
         if (to == address(0)) revert Errors.AddressCannotBeZero();
@@ -683,14 +685,7 @@ contract OpenOracle {
             (bool ok,) = to.call{value: amount, gas: gasLimit}("");
             if (!ok) _credit(to, token, amount);
         } else {
-            (bool success, bytes memory returndata) =
-                token.call(abi.encodeWithSelector(IERC20.transfer.selector, to, amount));
-            bool ok = success
-                && (
-                    (returndata.length > 0 && abi.decode(returndata, (bool)))
-                        || (returndata.length == 0 && token.code.length > 0)
-                );
-            if (!ok) _credit(to, token, amount);
+            if (!IERC20(token).trySafeTransfer(to, amount)) _credit(to, token, amount);
         }
     }
 
