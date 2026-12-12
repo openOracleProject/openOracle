@@ -189,13 +189,6 @@ contract OpenOracle {
             settlementEligibility[reportId] = reportTimestamp + params.settlementTime;
         }
 
-        // Force typed calldata loads for fields only used by later dispute/settle paths.
-        // The raw calldata hash below relies on dirty-calldata regression tests for the
-        // exact deployment compiler/optimizer/EVM target.
-        uint128 escalationHalt = params.escalationHalt;
-        address callbackContract = params.callbackContract;
-        uint32 callbackGasLimit = params.callbackGasLimit;
-
         PreimageHelper memory helper = PreimageHelper({
             reportId: reportId,
             creator: msg.sender,
@@ -203,27 +196,22 @@ contract OpenOracle {
             blockNumber: blockNumber
         });
 
-        // Hash via calldatacopy + override mstores + mcopy(helper). Layout matches abi.encode(OracleGame, PreimageHelper):
+        // Typed copy: the compiler reverts if any field has dirty upper bits.
+        OracleGame memory staged = params;
+        staged.reportTimestamp = reportTimestamp;
+        staged.lastReportOppoTime = oppoTime;
+        if (trackDisputes) staged.numReports = 1;
+
+        // Layout matches abi.encode(OracleGame, PreimageHelper):
         //   0x000..0x280  OracleGame (20 slots)        0x280..0x300  PreimageHelper (4 slots)
-        // Overrides (slot N at N*0x20): 0x060 reportTimestamp · 0x0C0 lastReportOppoTime · 0x180 numReports (if trackDisputes)
         bytes32 stateHash;
         uint256 stagedMem;
-        OracleGame memory staged;
-
         assembly ("memory-safe") {
-            let mem := mload(0x40)
-            calldatacopy(mem, params, 0x280)
-            pop(escalationHalt)
-            pop(callbackContract)
-            pop(callbackGasLimit)
-            mstore(add(mem, 0x60), reportTimestamp)
-            mstore(add(mem, 0xC0), oppoTime)
-            if trackDisputes { mstore(add(mem, 0x180), 1) }
-            mcopy(add(mem, 0x280), helper, 0x80)
-            stateHash := keccak256(mem, 0x300)
-            staged := mem
-            stagedMem := mem
-            mstore(0x40, add(mem, 0x300))
+            stagedMem := mload(0x40)
+            mcopy(stagedMem, staged, 0x280)
+            mcopy(add(stagedMem, 0x280), helper, 0x80)
+            stateHash := keccak256(stagedMem, 0x300)
+            mstore(0x40, add(stagedMem, 0x300))
         }
 
         oracleGame[reportId] = stateHash;
