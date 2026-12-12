@@ -757,52 +757,35 @@ contract OpenOracle {
         tokenHolder[recipient][token] = bal == 0 ? amount + 1 : bal + amount;
     }
 
+    /**
+     * @dev Funds `amount` from `owner`'s internal balance first when `tib` is set, then from msg.sender.
+     *      If msg.sender is not `owner`, internal funding is all or nothing: `owner`'s available balance
+     *      and the allowance to msg.sender must each cover `amount`, otherwise this reverts.
+     * @return ethNeeded Amount still to be covered by msg.value; always zero for ERC20 tokens
+     */
     function _tryInternalBalanceFull(address owner, address token, uint256 amount, bool tib)
         internal
         returns (uint256 ethNeeded)
     {
-        uint256 fromInternal = 0;
+        if (amount == 0) return 0;
 
         if (tib) {
-            uint256 internalBalance = tokenHolder[owner][token];
-            uint256 allowed;
+            uint256 balance = tokenHolder[owner][token];
+            uint256 available = balance > 1 ? balance - 1 : 0;
 
-            if (internalBalance > 1) {
-                uint256 available = internalBalance - 1;
-                fromInternal = available > amount ? amount : available;
-
-                bool isNotOwner = (owner != msg.sender);
-                if (isNotOwner) allowed = internalAllowance[owner][msg.sender][token];
-
-                if (isNotOwner) {
-                    if (allowed < fromInternal) fromInternal = allowed;
-                }
-
-                if (fromInternal > 0) {
-                    tokenHolder[owner][token] = internalBalance - fromInternal;
-                    if (isNotOwner) {
-                        if (allowed != type(uint256).max) {
-                            internalAllowance[owner][msg.sender][token] = allowed - fromInternal;
-                        }
-                    }
-                }
+            if (owner != msg.sender) {
+                uint256 allowed = internalAllowance[owner][msg.sender][token];
+                if (available < amount || allowed < amount) revert Errors.InsufficientInternalBalance();
+                if (allowed != type(uint256).max) internalAllowance[owner][msg.sender][token] = allowed - amount;
             }
+
+            uint256 fromInternal = available < amount ? available : amount;
+            if (fromInternal > 0) tokenHolder[owner][token] = balance - fromInternal;
+            amount -= fromInternal;
         }
 
-        // Strict delegation: if caller asked to fund from `owner`'s internal balance but the
-        // available balance + allowance falls short, revert.
-        if (tib && owner != msg.sender && fromInternal < amount) revert Errors.InsufficientInternalBalance();
-
-        uint256 fromExternal = amount - fromInternal;
-
-        if (token == ETH_SENTINEL) {
-            return fromExternal; // ETH needed from msg.value
-        }
-
-        if (fromExternal > 0) {
-            _transferTokens(token, msg.sender, address(this), fromExternal);
-        }
-        return 0;
+        if (token == ETH_SENTINEL) return amount;
+        _transferTokens(token, msg.sender, address(this), amount); // skips zero amounts
     }
 
     function _getBlockNumber() internal view returns (uint48) {
