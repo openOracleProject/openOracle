@@ -273,19 +273,7 @@ contract OpenOracle {
         PreimageHelper calldata helper,
         TimingBoundaries calldata timing
     ) external payable {
-        OracleGame memory oracle;
-        uint256 stagedMem;
-        bytes32 preStateHash;
-        assembly ("memory-safe") {
-            stagedMem := mload(0x40)
-            calldatacopy(stagedMem, params, 0x280)
-            calldatacopy(add(stagedMem, 0x280), helper, 0x80)
-            preStateHash := keccak256(stagedMem, 0x300)
-            oracle := stagedMem
-            mstore(0x40, add(stagedMem, 0x300))
-        }
-
-        if (preStateHash != oracleGame[reportId]) revert Errors.InvalidStateHash();
+        (OracleGame memory oracle, uint256 stagedMem) = _loadGame(reportId, params, helper);
 
         (uint256 oldAmount1, uint256 oldAmount2) = (oracle.currentAmount1, oracle.currentAmount2);
         address token1 = oracle.token1;
@@ -467,19 +455,7 @@ contract OpenOracle {
      * @param helper PreimageHelper matching the current stored state hash
      */
     function settle(uint256 reportId, OracleGame calldata params, PreimageHelper calldata helper) external {
-        OracleGame memory oracle;
-        uint256 stagedMem;
-        bytes32 preStateHash;
-        assembly ("memory-safe") {
-            stagedMem := mload(0x40)
-            calldatacopy(stagedMem, params, 0x280)
-            calldatacopy(add(stagedMem, 0x280), helper, 0x80)
-            preStateHash := keccak256(stagedMem, 0x300)
-            oracle := stagedMem
-            mstore(0x40, add(stagedMem, 0x300))
-        }
-
-        if (preStateHash != oracleGame[reportId]) revert Errors.InvalidStateHash();
+        (OracleGame memory oracle, uint256 stagedMem) = _loadGame(reportId, params, helper);
 
         uint256 settlementTimestamp = oracle.settlementTimestamp;
         if (settlementTimestamp != 0) revert Errors.AlreadySettled();
@@ -580,7 +556,7 @@ contract OpenOracle {
                 revert Errors.EthTransferFailed();
             }
         } else {
-            _transferTokens(tokenToGet, address(this), to, amount);
+            IERC20(tokenToGet).safeTransfer(to, amount);
         }
     }
 
@@ -654,9 +630,7 @@ contract OpenOracle {
             }
         }
 
-        uint256 bal = tokenHolder[from][token];
-        if (bal <= amount) revert Errors.InsufficientInternalBalance();
-        tokenHolder[from][token] = bal - amount;
+        _debit(from, token, amount);
         _credit(to, token, amount);
     }
 
@@ -679,9 +653,7 @@ contract OpenOracle {
     function _pushOrCredit(address token, address to, uint128 amount, uint32 gasLimit) internal {
         if (to == address(0)) revert Errors.AddressCannotBeZero();
         if (amount == 0) return;
-        uint256 bal = tokenHolder[msg.sender][token];
-        if (bal <= amount) revert Errors.InsufficientInternalBalance();
-        tokenHolder[msg.sender][token] = bal - amount;
+        _debit(msg.sender, token, amount);
 
         if (token == ETH_SENTINEL) {
             bool ok;
@@ -712,16 +684,26 @@ contract OpenOracle {
     }
 
     /**
-     * @dev Internal function to handle token transfers
+     * @dev Copies the supplied preimage to memory and checks it against the stored state hash.
+     * @return oracle The game, aliasing the first 0x280 bytes of the buffer at `stagedMem`
+     * @return stagedMem Buffer laid out as abi.encode(OracleGame, PreimageHelper), 0x300 bytes. Writes to
+     *         `oracle` update it in place, so it can be rehashed and then packed for the event.
      */
-    function _transferTokens(address token, address from, address to, uint256 amount) internal {
-        if (amount == 0) return; // Gas optimization: skip zero transfers
-
-        if (from == address(this)) {
-            IERC20(token).safeTransfer(to, amount);
-        } else {
-            IERC20(token).safeTransferFrom(from, to, amount);
+    function _loadGame(uint256 reportId, OracleGame calldata params, PreimageHelper calldata helper)
+        internal
+        view
+        returns (OracleGame memory oracle, uint256 stagedMem)
+    {
+        bytes32 stateHash;
+        assembly ("memory-safe") {
+            stagedMem := mload(0x40)
+            calldatacopy(stagedMem, params, 0x280)
+            calldatacopy(add(stagedMem, 0x280), helper, 0x80)
+            stateHash := keccak256(stagedMem, 0x300)
+            oracle := stagedMem
+            mstore(0x40, add(stagedMem, 0x300))
         }
+        if (stateHash != oracleGame[reportId]) revert Errors.InvalidStateHash();
     }
 
     /// @dev Each clock must be within its bound of the target, inclusive, in either direction.
@@ -757,6 +739,13 @@ contract OpenOracle {
         tokenHolder[recipient][token] = bal == 0 ? amount + 1 : bal + amount;
     }
 
+    /// @dev Debit an owner's internal balance, preserving the virtual 1-unit sentinel.
+    function _debit(address owner, address token, uint256 amount) internal {
+        uint256 bal = tokenHolder[owner][token];
+        if (bal <= amount) revert Errors.InsufficientInternalBalance();
+        tokenHolder[owner][token] = bal - amount;
+    }
+
     /**
      * @dev Funds `amount` from `owner`'s internal balance first when `tib` is set, then from msg.sender.
      *      If msg.sender is not `owner`, internal funding is all or nothing: `owner`'s available balance
@@ -785,7 +774,7 @@ contract OpenOracle {
         }
 
         if (token == ETH_SENTINEL) return amount;
-        _transferTokens(token, msg.sender, address(this), amount); // skips zero amounts
+        if (amount > 0) IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
     }
 
     function _getBlockNumber() internal view returns (uint48) {
