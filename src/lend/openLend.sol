@@ -1346,7 +1346,10 @@ contract openLend is ReentrancyGuard {
 
     /**
      * @dev Token transfer with a fallback to per-recipient escrow. Failed outgoing ERC20 transfers are credited
-     *      to `tempHolding` so the recipient can pull later.
+     *      to `tempHolding` so the recipient can pull later. A failed transfer is one that reverts, returns data
+     *      whose first word is not `true`, or targets a `token` without code (`SafeERC20.trySafeTransfer`).
+     *      A non-standard token that moves funds and then reports failure is both transferred and credited, at
+     *      the expense of other loans in that token.
      */
     function _transferTokens(address token, address from, address to, uint256 amount) internal {
         if (amount == 0) return; // Gas optimization: skip zero transfers
@@ -1355,20 +1358,7 @@ contract openLend is ReentrancyGuard {
             if (token == ETH_SENTINEL) {
                 _payEth(to, amount);
             } else {
-                (bool success, bytes memory returndata) =
-                    token.call(abi.encodeWithSelector(IERC20.transfer.selector, to, amount));
-
-                if (
-                    success
-                        && (
-                            (returndata.length > 0 && abi.decode(returndata, (bool)))
-                                || (returndata.length == 0 && address(token).code.length > 0)
-                        )
-                ) {
-                    return;
-                }
-
-                tempHolding[to][token] += amount;
+                if (!IERC20(token).trySafeTransfer(to, amount)) tempHolding[to][token] += amount;
             }
         } else {
             _pullToken(token, from, to, amount);
