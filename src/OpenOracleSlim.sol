@@ -161,7 +161,7 @@ contract OpenOracle {
         if (amount1 == 0) revert Errors.InvalidAmount1();
         if (token1 == token2) revert Errors.TokensCannotBeSame();
         if (params.settlementTime <= params.disputeDelay) revert Errors.SettleVsDisputeDelayTiming();
-        if (params.feePercentage + params.protocolFee > 1e7) revert Errors.FeesTooHigh();
+        if (uint256(params.feePercentage) + params.protocolFee > PERCENTAGE_PRECISION) revert Errors.FeesTooHigh();
         if (params.multiplier < MULTIPLIER_PRECISION) revert Errors.MultiplierTooLow();
         if (timing.blockTimestamp > 0) _validateTiming(timing);
         if (amount2 == 0) revert Errors.InvalidAmount2();

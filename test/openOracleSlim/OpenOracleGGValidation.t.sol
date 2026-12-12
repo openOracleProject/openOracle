@@ -50,6 +50,16 @@ contract OpenOracleGGValidationTest is BaseGGTest {
         CompatTypes.reportRaw(oracle, p.settlerReward, p, 1e18, 2000e18, alice, false, false, _emptyTiming());
     }
 
+    /// @dev Each fee fits in uint24, but their sum does not.
+    function testReport_RevertsFeeSumTooHigh_AboveUint24Max() public {
+        CompatTypes.CreateReportParams memory p = _defaultParams();
+        p.feePercentage = uint24(10_000_000);
+        p.protocolFee = uint24(10_000_000);
+        vm.prank(alice);
+        vm.expectRevert(Errors.FeesTooHigh.selector);
+        CompatTypes.reportRaw(oracle, p.settlerReward, p, 1e18, 2000e18, alice, false, false, _emptyTiming());
+    }
+
     function testReport_RevertsMultiplierTooLow() public {
         CompatTypes.CreateReportParams memory p = _defaultParams();
         p.multiplier = uint16(99); // < MULTIPLIER_PRECISION (100)
