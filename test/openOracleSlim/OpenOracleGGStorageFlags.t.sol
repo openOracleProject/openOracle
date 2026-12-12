@@ -253,6 +253,40 @@ contract OpenOracleGGStorageFlagsTest is BaseGGTest {
         );
     }
 
+    /// @dev settle() only writes settlementTimestamp, so every other stored field must already
+    ///      match the settled state. Checked by rehashing the full stored game.
+    function testStoreAll_StoredGameMatchesSettledHashAfterDisputes() public {
+        _assertStoredGameInSyncThroughSettle(FLAG_TIME_TYPE | FLAG_STORE_ALL);
+        _assertStoredGameInSyncThroughSettle(FLAG_TIME_TYPE | FLAG_STORE_ALL | FLAG_TRACK_DISPUTES);
+    }
+
+    function _assertStoredGameInSyncThroughSettle(uint8 flags) internal {
+        CompatTypes.CreateReportParams memory p = _defaultParams();
+        p.flags = flags;
+
+        vm.prank(alice);
+        ReportContext memory ctx = _report(p, 1e18, 2000e18, alice, false, false);
+
+        _advance(6);
+        vm.prank(bob);
+        ctx = _dispute(ctx, address(token1), 1.1e18, 2100e18, bob, false, false, 0);
+
+        _advance(6);
+        vm.prank(charlie);
+        ctx = _dispute(ctx, address(token2), 1.21e18, 2500e18, charlie, false, false, 0);
+
+        _advance(301);
+        ctx = _settle(ctx);
+
+        _assertStoredGameMatchesContext(ctx, "stored game matches settled hash");
+    }
+
+    /// @dev Reads the clock through cheatcodes: via_ir may reuse an earlier block.timestamp after a warp.
+    function _advance(uint256 secs) internal {
+        vm.warp(vm.getBlockTimestamp() + secs);
+        vm.roll(vm.getBlockNumber() + 1);
+    }
+
     function testStoreAll_TrackDisputesStoresUpdatedReportCount() public {
         CompatTypes.CreateReportParams memory p = _defaultParams();
         p.flags = FLAG_TIME_TYPE | FLAG_STORE_ALL | FLAG_TRACK_DISPUTES;

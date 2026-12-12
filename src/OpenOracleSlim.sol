@@ -514,7 +514,8 @@ contract OpenOracle {
         oracleGame[reportId] = nextStateHash;
 
         if (storePrice) finalPrice[reportId] = finalRatio;
-        if (_hasFlag(oracle.flags, FLAG_STORE_ALL)) storedGame[reportId] = oracle;
+        // Every other stored field is already current: report() stores the full game and dispute() updates it.
+        if (_hasFlag(oracle.flags, FLAG_STORE_ALL)) storedGame[reportId].settlementTimestamp = uint48(currentTime);
 
         tokenHolder[currentReporter][token1] += currentAmount1;
         tokenHolder[currentReporter][token2] += currentAmount2;
