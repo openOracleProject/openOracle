@@ -375,66 +375,38 @@ contract OpenOracle {
         bool chargeFees = !_hasFlag(oracle.flags, FLAG_FEES_ONLY_AT_HALT)
                             || oldAmount1 >= oracle.escalationHalt;
 
-        if (!swapToken2) {
-            uint256 fee = (oldAmount1 * oracle.feePercentage) / PERCENTAGE_PRECISION;
-            uint256 protocolFee = (oldAmount1 * oracle.protocolFee) / PERCENTAGE_PRECISION;
-            if (!chargeFees) (fee, protocolFee) = (0, 0);
+        // The disputer trades against the previous report, paying tokenIn and taking tokenOut.
+        (address tokenIn, uint256 oldIn, uint256 newIn, bool tibIn) =
+            (token1, oldAmount1, newAmount1, tryInternalBalance1);
+        (address tokenOut, uint256 oldOut, uint256 newOut, bool tibOut) =
+            (token2, oldAmount2, newAmount2, tryInternalBalance2);
+        if (swapToken2) {
+            (tokenIn, tokenOut) = (tokenOut, tokenIn);
+            (oldIn, oldOut) = (oldOut, oldIn);
+            (newIn, newOut) = (newOut, newIn);
+            (tibIn, tibOut) = (tibOut, tibIn);
+        }
 
-            uint256 netToken2Contribution = newAmount2 >= oldAmount2 ? newAmount2 - oldAmount2 : 0;
-            uint256 netToken2Receive = newAmount2 < oldAmount2 ? oldAmount2 - newAmount2 : 0;
+        uint256 fee;
+        uint256 protocolFee;
+        if (chargeFees) {
+            fee = (oldIn * oracle.feePercentage) / PERCENTAGE_PRECISION;
+            protocolFee = (oldIn * oracle.protocolFee) / PERCENTAGE_PRECISION;
+        }
 
-            if (protocolFee > 0 && oracle.protocolFeeRecipient != address(0)) {
-                tokenHolder[oracle.protocolFeeRecipient][token1] += protocolFee;
-            }
+        if (protocolFee > 0 && oracle.protocolFeeRecipient != address(0)) {
+            tokenHolder[oracle.protocolFeeRecipient][tokenIn] += protocolFee;
+        }
 
-            if (netToken2Contribution > 0) {
-                ethRequired += _tryInternalBalanceFull(disputer, token2, netToken2Contribution, tryInternalBalance2);
-            }
+        // The old tokenOut amount goes toward the new report.
+        ethRequired += _fundNet(disputer, tokenOut, newOut, oldOut, tibOut);
 
-            if (netToken2Receive > 0) {
-                tokenHolder[disputer][token2] += netToken2Receive;
-            }
-
-            if (isSelfDispute) {
-                uint256 token1Contribution = newAmount1 - oldAmount1 + protocolFee;
-                ethRequired += _tryInternalBalanceFull(disputer, token1, token1Contribution, tryInternalBalance1);
-            } else {
-                ethRequired += _tryInternalBalanceFull(
-                    disputer, token1, newAmount1 + oldAmount1 + fee + protocolFee, tryInternalBalance1
-                );
-
-                tokenHolder[previousReporter][token1] += 2 * oldAmount1 + fee;
-            }
+        if (isSelfDispute) {
+            // No swap with yourself: the old tokenIn amount also goes toward the new report.
+            ethRequired += _fundNet(disputer, tokenIn, newIn + protocolFee, oldIn, tibIn);
         } else {
-            uint256 fee = (oldAmount2 * oracle.feePercentage) / PERCENTAGE_PRECISION;
-            uint256 protocolFee = (oldAmount2 * oracle.protocolFee) / PERCENTAGE_PRECISION;
-            if (!chargeFees) (fee, protocolFee) = (0, 0);
-
-            uint256 netToken1Contribution = newAmount1 > (oldAmount1) ? newAmount1 - oldAmount1 : 0;
-
-            if (protocolFee > 0 && oracle.protocolFeeRecipient != address(0)) {
-                tokenHolder[oracle.protocolFeeRecipient][token2] += protocolFee;
-            }
-
-            if (netToken1Contribution > 0) {
-                ethRequired += _tryInternalBalanceFull(disputer, token1, netToken1Contribution, tryInternalBalance1);
-            }
-
-            if (isSelfDispute) {
-                uint256 token2Needed = newAmount2 + protocolFee;
-
-                if (token2Needed >= oldAmount2) {
-                    ethRequired +=
-                        _tryInternalBalanceFull(disputer, token2, token2Needed - oldAmount2, tryInternalBalance2);
-                } else {
-                    tokenHolder[disputer][token2] += oldAmount2 - token2Needed;
-                }
-            } else {
-                ethRequired += _tryInternalBalanceFull(
-                    disputer, token2, newAmount2 + oldAmount2 + fee + protocolFee, tryInternalBalance2
-                );
-                tokenHolder[previousReporter][token2] += 2 * oldAmount2 + fee;
-            }
+            ethRequired += _tryInternalBalanceFull(disputer, tokenIn, newIn + oldIn + fee + protocolFee, tibIn);
+            tokenHolder[previousReporter][tokenIn] += 2 * oldIn + fee;
         }
 
         if (msg.value < ethRequired) revert Errors.MsgValueTooLow();
@@ -775,6 +747,16 @@ contract OpenOracle {
 
         if (token == ETH_SENTINEL) return amount;
         if (amount > 0) IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
+    }
+
+    /// @dev Pulls the shortfall from `owner` if `needed` exceeds `held`, otherwise credits them the surplus.
+    ///      `owner`'s balance slot must already hold the 1-unit sentinel (see _dust).
+    function _fundNet(address owner, address token, uint256 needed, uint256 held, bool tib)
+        internal
+        returns (uint256 ethNeeded)
+    {
+        if (needed >= held) return _tryInternalBalanceFull(owner, token, needed - held, tib);
+        tokenHolder[owner][token] += held - needed;
     }
 
     function _getBlockNumber() internal view returns (uint48) {
