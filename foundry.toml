@@ -28,4 +28,12 @@ dynamic_test_linking = true
 out = "cache/quick/out"
 cache_path = "cache/quick"
 
+# Halmos equivalence proofs in test/halmos (see test/halmos/README.md). Builds only src and
+# test/halmos, with the default compiler settings, into its own folder:
+# `FOUNDRY_PROFILE=halmos halmos --forge-build-out cache/halmos/out --contract DisputeEquivTest ...`
+[profile.halmos]
+test = "test/halmos"
+out = "cache/halmos/out"
+cache_path = "cache/halmos"
+
 # See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
