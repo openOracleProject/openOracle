@@ -71,6 +71,10 @@ reporter. That's why self-disputes need their own planted bug.
 - **Hash collisions.** Halmos assumes two different inputs never produce the same keccak
   hash.
 
+The Lean proof in `test/lean` covers the internal balances, self-disputes, ETH, other flags
+and later disputes for the changed block. It works on a hand-written model of the Solidity
+rather than the compiled code, and leaves out events. See its README.
+
 The tests compare `OpenOracleOld` against whatever `src/OpenOracleSlim.sol` is now. Once
 `dispute()` changes on purpose, these cases are expected to fail.
 
